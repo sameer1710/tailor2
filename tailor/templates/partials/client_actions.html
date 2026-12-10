@@ -1,0 +1,6 @@
+                        <i class="fa-solid fa-eye button1 cooltool" data-tooltip-dir="right" data-content-before="View Detail" data-content-after="View Detail" data-tooltip-border="true" data-bs-toggle="modal" data-bs-target="#clientDetailModal" data-detail-url="{% url 'client_measurements' client.id %}"
+                            style="color: #133E87; cursor: pointer;"></i>
+
+                        <a href="{% url 'maap_edit_view' client.id %}"><i class="fa-solid fa-pen-to-square button1 cooltool" style="color: #133E87;" data-tooltip-dir="right" data-content-before="Edit Details" data-content-after="Edit Details" data-tooltip-border="true"></i></a>
+                        <a href="{% url 'maap_creation' client.id %}"><i class="fa-solid fa-circle-plus button1 cooltool" style="color: #133E87;" data-tooltip-dir="right" data-content-before="Add Maap" data-content-after="Add Maap" data-tooltip-border="true"></i></a>
+                        <a href="{% url 'create_bill_view' client.id %}"><i class="fas fa-receipt button1 cooltool" style="color: #133E87;" data-tooltip-dir="right" data-content-before="Create Bill" data-content-after="Create Bill" data-tooltip-border="true"></i></a>

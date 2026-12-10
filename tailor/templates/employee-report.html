@@ -3,10 +3,13 @@
 
 {% block title %} <title>Tailor Software</title> {% endblock title %}
 
+{% block table_styles %}{% include 'partials/table_styles.html' %}{% endblock %}
+{% block table_scripts %}{% include 'partials/table_scripts.html' %}{% endblock %}
+
 {% block body %}
 
 <div class="container mt-3" style="background-color: #fff; border-radius: 10px;">
-    
+
 
     <div class="table-responsive pt-3">
         <table id="employeeTable" class="display client-table compact dt-table">
@@ -51,7 +54,7 @@
                 </tr>
             </tbody> -->
         </table>
-        
+
 
     </div>
 
@@ -79,11 +82,11 @@
                 extend: 'pdfHtml5',
                 className: 'btn btn-danger btn-sm',
                 text: '<i class="fa fa-file-pdf" title="Export to PDF"></i>'
-                
+
             },
         ],
         language: {
-            emptyTable: "No Data Available", 
+            emptyTable: "No Data Available",
             search: '',
             searchPlaceholder: 'Search here...',
             paginate: {
@@ -97,10 +100,10 @@
         autoWidth: false,
         initComplete: function () {
 
-            $('[data-toggle="tooltip"]').tooltip();
+
             var api = this.api();
 
-            api.column(7).search('^active$', true, false).draw(); // Regex match for "active"
+
 
             // Add custom search and filter UI
             $(".search-container").html(`
@@ -110,7 +113,7 @@
             `);
             $(".dt-buttons").appendTo(".search-container");
 
-            
+
 
             // Status filter
             // $('#statusFilter').on('change', function () {

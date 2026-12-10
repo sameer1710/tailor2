@@ -6,11 +6,12 @@ from django.forms import modelformset_factory
 from .forms import *
 from datetime import datetime
 from num2words import num2words
-from django.db.models import Sum
+from django.db.models import Q, Sum
+from django.template.loader import render_to_string
+from django.views.decorators.http import require_GET
 # from django.forms import modelformset_factory
 # from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse
-import pandas as pd
 # from django.http import HttpResponse
 from django.contrib.auth.hashers import make_password
 from django.http import Http404, HttpResponse
@@ -166,7 +167,6 @@ def custom_login_view(request):
     if request.method == 'POST':
         username = request.POST['username']
         password = request.POST['password']
-        print(f"Attempting login with username: {username}, password: {password}")
         user = authenticate(request, username=username, password=password)
         if user is not None:
             login(request, user)
@@ -565,11 +565,6 @@ def logout_user(request):
 
 
 def home(request):
-    company_id = request.user.company.id
-    company = Company.objects.get(id=company_id)
-    # return redirect('login')
-    print('sameer', company.logo.url)
-
     return render(request, 'index.html')
 
 # def client_master(request):
@@ -770,10 +765,8 @@ def client_creation(request):
         form = ClientCreation()
         messages.error(request, 'There was an error in creating Client!')
 
-    # Fetch only the clients belonging to the logged-in company
-    clients = ClientMaster.objects.filter(company=request.user.company).prefetch_related('upper_maaps', 'lower_maaps').order_by('-id')
-
-    return render(request, 'client-master.html', {'form': form, 'clients': clients})
+    # Rows and measurement details are fetched separately, only when needed.
+    return render(request, 'client-master.html', {'form': form})
     # Access the company associated with the user and its ID
 
     # elif hasattr(request.user, 'employee_master'):  # Check if the logged-in user is an employee
@@ -789,6 +782,68 @@ def client_creation(request):
 
 
 
+
+
+@login_required
+@require_GET
+def client_table_data(request):
+    if not request.user.is_company_owner:
+        return HttpResponseForbidden("You do not have permission to view clients.")
+
+    def integer_param(name, default):
+        try:
+            return int(request.GET.get(name, default))
+        except (TypeError, ValueError):
+            return default
+
+    clients = ClientMaster.objects.filter(company_id=request.user.company_id)
+    total = clients.count()
+    status = request.GET.get('columns[6][search][value]', '').strip('^$')
+    if status:
+        clients = clients.filter(client_status__iexact=status)
+    # Match DataTables' space-separated search across the visible columns.
+    for term in request.GET.get('search[value]', '').split():
+        clients = clients.filter(
+            Q(client_name__icontains=term) | Q(client_number__icontains=term)
+            | Q(id__icontains=term) | Q(book_number__icontains=term)
+            | Q(page_number__icontains=term) | Q(client_status__icontains=term)
+        )
+    filtered = clients.count()
+    columns = {1: 'id', 2: 'client_name', 3: 'client_number',
+               4: 'book_number', 5: 'page_number', 6: 'client_status'}
+    column = columns.get(integer_param('order[0][column]', -1))
+    if column:
+        direction = '-' if request.GET.get('order[0][dir]') == 'desc' else ''
+        clients = clients.order_by(direction + column, '-pk')
+    else:
+        clients = clients.order_by('-pk')
+    exporting = request.GET.get('export') == '1'
+    if not exporting:
+        start = max(integer_param('start', 0), 0)
+        length = min(max(integer_param('length', 10), 1), 100)
+        clients = clients[start:start + length]
+    clients = clients.only('id', 'client_name', 'client_number', 'book_number',
+                           'page_number', 'client_status')
+    data = [
+        [render_to_string('partials/client_actions.html', {'client': client}) if not exporting else '',
+         client.pk, client.client_name, client.client_number or '', client.book_number,
+         client.page_number, (client.client_status or '').capitalize()]
+        for client in clients.iterator(chunk_size=1000)
+    ]
+    return JsonResponse({'draw': max(integer_param('draw', 0), 0),
+                         'recordsTotal': total, 'recordsFiltered': filtered, 'data': data})
+
+
+@login_required
+@require_GET
+def client_measurements(request, client_id):
+    if not request.user.is_company_owner:
+        return HttpResponseForbidden("You do not have permission to view clients.")
+    client = get_object_or_404(
+        ClientMaster.objects.prefetch_related('upper_maaps', 'lower_maaps'),
+        pk=client_id, company_id=request.user.company_id,
+    )
+    return render(request, 'partials/client_measurements.html', {'client': client})
 
 
 def maap_view(request, client_id):
@@ -1191,17 +1246,16 @@ def bill_list(request,pk=None):
 
     # company = Company.objects.get(id=company_id)
     company = request.user.company
-    bills = create_bill.objects.filter(company=company).order_by('-id')
-
-    total_bill_sum = bills.aggregate(Sum('total_bill'))['total_bill__sum'] or 0
-    total_amount_received_sum = bills.aggregate(Sum('total_amount_received'))['total_amount_received__sum'] or 0
-    balance_receivable_sum = bills.aggregate(Sum('amount_receivable'))['amount_receivable__sum'] or 0
+    bills = create_bill.objects.filter(company=company).select_related('client').order_by('-id')
+    totals = bills.aggregate(total_bill_sum=Sum('total_bill'),
+                             total_amount_received_sum=Sum('total_amount_received'),
+                             balance_receivable_sum=Sum('amount_receivable'))
 
     context = {
         "bills": bills,
-        "total_bill_sum": total_bill_sum,
-        "total_amount_received_sum": total_amount_received_sum,
-        "balance_receivable_sum": balance_receivable_sum,
+        "total_bill_sum": totals['total_bill_sum'] or 0,
+        "total_amount_received_sum": totals['total_amount_received_sum'] or 0,
+        "balance_receivable_sum": totals['balance_receivable_sum'] or 0,
         'company': company,
     }
     return render(request, "bill-master.html", context)
@@ -1543,9 +1597,9 @@ def advance_list_view(request):
     # Determine filtering logic based on the user's role
     if request.user.is_company_owner:
         # If the user is a company owner, fetch all advances for their company
-        advances = advance_list.objects.select_related('invoice').filter(company=company)
+        advances = advance_list.objects.select_related('invoice__client').filter(company=company)
     else:
-        pass
+        advances = advance_list.objects.none()
         # If the user is an employee, limit the data they can see
         # advances = advance_list.objects.select_related('invoice').filter(
         #     company=company, invoice__assigned_to=request.user
@@ -1581,6 +1635,8 @@ def upload_bulk_data(request):
 
         try:
             # Read the file (CSV or Excel)
+            import pandas as pd
+
             if file.name.endswith('.csv'):
                 data = pd.read_csv(file)
             elif file.name.endswith('.xlsx'):

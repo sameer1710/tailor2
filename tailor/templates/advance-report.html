@@ -3,6 +3,9 @@
 
 {% block title %} <title>Tailor Software</title> {% endblock title %}
 
+{% block table_styles %}{% include 'partials/table_styles.html' %}{% endblock %}
+{% block table_scripts %}{% include 'partials/table_scripts.html' %}{% endblock %}
+
 {% block body %}
 
 <div class="container mt-3" style="background-color: #fff; border-radius: 10px;">
@@ -77,10 +80,10 @@
             autoWidth: false,
             initComplete: function () {
 
-                $('[data-toggle="tooltip"]').tooltip();
+
                 var api = this.api();
 
-                api.column(6).search('^active$', true, false).draw(); // Regex match for "active"
+
 
                 // Add custom search and filter UI
                 $(".search-container").html(`
@@ -95,7 +98,7 @@
                         <span id="clearToDate" class="position-absolute" style="right: 10px; top: 50%; transform: translateY(-50%); cursor: pointer; display: none;">&#10005;</span>
                     </div>
                 </div>
-                
+
             `);
                 $(".dt-buttons").appendTo(".search-container");
 
