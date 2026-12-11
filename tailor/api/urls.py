@@ -17,6 +17,7 @@ urlpatterns = [
     path('bill-master/data/', views.bill_table_data, name='bill_table_data'),
     path('employee-master/', views.employee_creation, name='employee_creation'),
     path('employee-report/', views.product_list_view, name='product_list_view'),
+    path('employee-report/data/', views.employee_report_data, name='employee_report_data'),
     path('advance-report/', views.advance_list_view, name='advance_list_view'),
     path('edit-company-profile/', views.update_company, name='update_company'),
     path('company-profile/', views.company_detail, name='company_detail'),

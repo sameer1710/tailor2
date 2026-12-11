@@ -1565,42 +1565,69 @@ from django.contrib.auth.hashers import check_password
 
 
 # Employee Report
+@login_required
 def product_list_view(request):
-    # Check if the logged-in user has an associated company
-    if not hasattr(request.user, 'company'):
-        return render(request, 'employee-report.html', {
-            'error': 'You are not associated with any company.'
-        })
+    return render(request, 'employee-report.html')
 
-    # Get the logged-in user's company
-    company = request.user.company
 
-    # Determine filtering logic based on the user's role
-    if request.user.is_company_owner:
-        # If the user is a company owner, show all products in their company
-        products = product_list.objects.select_related('invoice', 'product_assignedTo') \
-            .filter(company=company)
-    else:
-        # If the user is an employee, show only products assigned to them
-        products = product_list.objects.select_related('invoice', 'product_assignedTo') \
-            .filter(company=company, product_assignedTo=request.user)
+@login_required
+@require_GET
+def employee_report_data(request):
+    def integer_param(name, default):
+        try:
+            return int(request.GET.get(name, default))
+        except (TypeError, ValueError):
+            return default
 
-    # Prepare the data to pass to the template
-    product_data = []
-    for product in products:
-        product_data.append({
-            'product_name': product.product_name,
-            'product_remark': product.product_remark,
-            'quantity': product.quantity,
-            'rate': product.rate,
-            'amount': product.amount,
-            'bill_number': product.invoice.bill_number,  # Assuming 'bill_number' is a field in 'create_bill' model
-            'delivery_date': product.invoice.delivery_date,
-            'assigned_to': product.product_assignedTo.employee_name if product.product_assignedTo else 'N/A',
-        })
-
-    # Render the template with the data
-    return render(request, 'employee-report.html', {'product_data': product_data})
+    owner = request.user.is_company_owner
+    products = product_list.objects.filter(
+        company_id=request.user.company_id, invoice__company_id=request.user.company_id,
+    )
+    if not owner:
+        products = products.filter(product_assignedTo_id=request.user.pk)
+    total = products.count()
+    for term in request.GET.get('search[value]', '').split():
+        match = (Q(invoice__bill_number__icontains=term)
+                 | Q(product_assignedTo__employee_name__icontains=term)
+                 | Q(product_name__icontains=term) | Q(product_remark__icontains=term)
+                 | Q(quantity__icontains=term) | Q(invoice__delivery_date__icontains=term))
+        if owner:
+            match |= Q(amount__icontains=term)
+        try:
+            search_date = datetime.strptime(term, '%d-%m-%Y').date()
+        except ValueError:
+            pass
+        else:
+            match |= Q(invoice__delivery_date=search_date)
+        products = products.filter(match)
+    filtered = products.count()
+    columns = {0: 'invoice__bill_number', 1: 'product_assignedTo__employee_name',
+               2: 'product_name', 3: 'product_remark', 4: 'quantity', 5: 'invoice__delivery_date'}
+    if owner:
+        columns[6] = 'amount'
+    column = columns.get(integer_param('order[0][column]', -1))
+    ordering = ('-' if request.GET.get('order[0][dir]') == 'desc' else '') + column if column else '-pk'
+    products = products.order_by(ordering, '-pk').select_related('invoice', 'product_assignedTo')
+    if request.GET.get('export') != '1':
+        start = max(integer_param('start', 0), 0)
+        length = min(max(integer_param('length', 10), 1), 100)
+        products = products[start:start + length]
+    fields = ['invoice__bill_number', 'invoice__delivery_date', 'product_assignedTo__employee_name',
+              'product_name', 'product_remark', 'quantity']
+    if owner:
+        fields.append('amount')
+    rows = []
+    for product in products.only(*fields).iterator(chunk_size=1000):
+        row = [product.invoice.bill_number,
+               product.product_assignedTo.employee_name if product.product_assignedTo else 'N/A',
+               product.product_name or '', product.product_remark or '',
+               format(product.quantity, '.2f') if product.quantity is not None else '',
+               product.invoice.delivery_date.strftime('%d-%m-%Y') if product.invoice.delivery_date else '']
+        if owner:
+            row.append(format(product.amount, '.2f') if product.amount is not None else '')
+        rows.append(row)
+    return JsonResponse({'draw': max(integer_param('draw', 0), 0), 'recordsTotal': total,
+                         'recordsFiltered': filtered, 'data': rows})
 
 
 def company_detail(request):

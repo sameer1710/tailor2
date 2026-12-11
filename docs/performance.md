@@ -1,9 +1,11 @@
 # Loading and deployment checks
 
-Bill Master and Client Master fetch one page at a time. Bill filtering, searching, sorting,
+Bill Master, Client Master, and Employee Report fetch one page at a time. Bill filtering, searching, sorting,
 and totals run in the database. Bill totals cover the current filters; export buttons fetch
 every matching record, including rows outside the visible page, only on request.
-The bill page contains no initial bill rows and paints its loading message before table scripts run.
+Bill Master and Employee Report contain no initial data rows and paint their loading messages before table scripts run.
+Employee Report restricts employees to their own assigned products; amounts are included only for owners,
+including when searching, sorting, or exporting. Employee login redirects to this paged report.
 
 Browser dependencies are pinned in `tailor/static/vendor/` and served from the application.
 The large Excel/PDF dependencies load only when exporting. Vendor assets use immutable cache
@@ -63,6 +65,29 @@ sudo journalctl -u tailor.service --since '10 minutes ago' --no-pager
 
 Password verification retains Django's configured password hashing. Use the measurements to
 identify CPU contention or database delays before changing server capacity or connection settings.
+
+For a server-side comparison without submitting any real password, run:
+
+```bash
+python manage.py diagnose_loading --samples 3
+```
+
+This read-only command reports database connection establishment, trivial SQL latency, the
+SQLite journal mode (when applicable), and a synthetic password verification benchmark using
+the configured hasher. It changes no database records and prints no connection credentials.
+If password verification itself takes several seconds, inspect host CPU contention. If database
+connection time or SQL is slow, investigate that path. These measurements complement live login
+timings; they do not measure proxy queues or networking between the browser and the server.
+
+Optionally measure company-scoped page views with an existing account:
+
+```bash
+python manage.py diagnose_loading --samples 3 --username YOUR_USERNAME
+```
+
+This also measures the bounded report data requests, with the chosen user preloaded. It does
+not log that user in, change their password, update `last_login`, or write a session. An employee
+account profiles only Employee Report; an owner account can also profile Client and Bill pages.
 
 ## Local validation
 

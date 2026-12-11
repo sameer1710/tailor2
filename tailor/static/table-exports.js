@@ -55,7 +55,9 @@
     });
 
     window.TailorExports = {
-        allRows: async function (format, table, button, url, titles) {
+        allRows: async function (format, table, button, url, titles, options) {
+            options = options || {};
+            var firstColumn = options.firstColumn === undefined ? 1 : options.firstColumn;
             var params = $.extend(true, {}, table.ajax.params(), {export: '1'});
             var container;
             busy(button, true);
@@ -64,7 +66,7 @@
                 var result = results[1];
                 container = $('<div hidden>').appendTo(document.body);
                 var exportTable = $('<table>').appendTo(container).DataTable({
-                    data: result.data.map(function (row) { return row.slice(1); }),
+                    data: result.data.map(function (row) { return row.slice(firstColumn); }),
                     columns: titles.map(function (title) {
                         return {title: title, render: $.fn.dataTable.render.text()};
                     }),
