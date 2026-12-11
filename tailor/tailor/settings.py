@@ -24,7 +24,7 @@ SECRET_KEY = 'django-insecure-e(98hx6i^bn4d#&rqrh=(vdvx0^1h*29)6vu^dtm#*9a31io%o
 
 # SECURITY WARNING: don't run with debug turned on in production!
 # DEBUG = False
-DEBUG = True
+DEBUG = os.environ.get('DJANGO_DEBUG', 'true').lower() in ('1', 'true', 'yes')
 
 ALLOWED_HOSTS = ['*']
 
@@ -48,6 +48,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     "whitenoise.middleware.WhiteNoiseMiddleware",
+    'api.middleware.RequestTimingMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -179,7 +180,30 @@ STATICFILES_DIRS = [
     BASE_DIR / "static",
 ]
 
-STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
+STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage'},
+}
+
+
+def static_cache_headers(headers, path, url):
+    # Vendored URLs contain their pinned version and can be reused across pages.
+    if url.startswith(STATIC_URL + 'vendor/'):
+        headers['Cache-Control'] = 'public, max-age=31536000, immutable'
+
+
+WHITENOISE_ADD_HEADERS_FUNCTION = static_cache_headers
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {'performance': {'class': 'logging.StreamHandler'}},
+    'loggers': {
+        'django.request.performance': {
+            'handlers': ['performance'], 'level': 'WARNING', 'propagate': False,
+        },
+    },
+}
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
@@ -214,4 +238,5 @@ AUTHENTICATION_BACKENDS = [
 
 CSRF_TRUSTED_ORIGINS = [
     "https://tailor.datacubenx.com",
+    "https://tailor.zacoinfotech.com",
 ]

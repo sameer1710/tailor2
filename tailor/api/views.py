@@ -6,7 +6,7 @@ from django.forms import modelformset_factory
 from .forms import *
 from datetime import datetime
 from num2words import num2words
-from django.db.models import Q, Sum
+from django.db.models import Count, Q, Sum
 from django.template.loader import render_to_string
 from django.views.decorators.http import require_GET
 # from django.forms import modelformset_factory
@@ -20,6 +20,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth import authenticate, login, logout
 from django.core.mail import send_mail
 from functools import wraps
+from time import perf_counter
 from django.http import HttpResponseForbidden
 
 
@@ -164,19 +165,21 @@ def employee_creation(request):
 
 
 def custom_login_view(request):
+    if request.method == 'GET' and request.user.is_authenticated:
+        return redirect('client_creation' if request.user.is_company_owner else 'product_list_view')
     if request.method == 'POST':
-        username = request.POST['username']
-        password = request.POST['password']
+        username = request.POST.get('username', '')
+        password = request.POST.get('password', '')
+        start = perf_counter()
         user = authenticate(request, username=username, password=password)
+        request.authentication_ms = (perf_counter() - start) * 1000
         if user is not None:
             login(request, user)
-            print("Login successful")
             if request.user.is_company_owner == True:
                 return redirect('client_creation')  # Replace with your desired redirect
             else:
                 return redirect('product_list_view')
         else:
-            print("Invalid credentials")
             return render(request, 'login.html', {'error': 'Invalid username or password'})
     return render(request, 'login.html')
 
@@ -1241,29 +1244,92 @@ def edit_advance_form(request, bill_id):
 
 
 
-def bill_list(request,pk=None):
-    # company_id = request.session.get('company_id')
+@login_required
+def bill_list(request, pk=None):
+    if not request.user.is_company_owner:
+        return HttpResponseForbidden("You do not have permission to view bills.")
+    return render(request, "bill-master.html")
 
-    # company = Company.objects.get(id=company_id)
-    company = request.user.company
-    bills = create_bill.objects.filter(company=company).select_related('client').order_by('-id')
-    totals = bills.aggregate(total_bill_sum=Sum('total_bill'),
-                             total_amount_received_sum=Sum('total_amount_received'),
-                             balance_receivable_sum=Sum('amount_receivable'))
 
-    context = {
-        "bills": bills,
-        "total_bill_sum": totals['total_bill_sum'] or 0,
-        "total_amount_received_sum": totals['total_amount_received_sum'] or 0,
-        "balance_receivable_sum": totals['balance_receivable_sum'] or 0,
-        'company': company,
-    }
-    return render(request, "bill-master.html", context)
+@login_required
+@require_GET
+def bill_table_data(request):
+    if not request.user.is_company_owner:
+        return HttpResponseForbidden("You do not have permission to view bills.")
+
+    def integer_param(name, default):
+        try:
+            return int(request.GET.get(name, default))
+        except (TypeError, ValueError):
+            return default
+
+    def date_param(name):
+        value = request.GET.get(name, '')
+        if not value:
+            return None
+        for date_format in ('%Y-%m-%d', '%d-%m-%Y'):
+            try:
+                return datetime.strptime(value, date_format).date()
+            except ValueError:
+                continue
+        return None
+
+    bills = create_bill.objects.filter(company_id=request.user.company_id)
+    total = bills.count()
+    if request.GET.get('status') == 'outstanding':
+        bills = bills.filter(amount_receivable__gt=0)
+    from_date, to_date = date_param('from_date'), date_param('to_date')
+    if from_date:
+        bills = bills.filter(bill_date__gte=from_date)
+    if to_date:
+        bills = bills.filter(bill_date__lte=to_date)
+    for term in request.GET.get('search[value]', '').split():
+        match = (Q(bill_number__icontains=term) | Q(client__client_name__icontains=term)
+                 | Q(bill_date__icontains=term) | Q(delivery_date__icontains=term)
+                 | Q(total_bill__icontains=term) | Q(total_amount_received__icontains=term)
+                 | Q(amount_receivable__icontains=term))
+        try:
+            search_date = datetime.strptime(term, '%d-%m-%Y').date()
+        except ValueError:
+            pass
+        else:
+            match |= Q(bill_date=search_date) | Q(delivery_date=search_date)
+        bills = bills.filter(match)
+    totals = bills.aggregate(records_filtered=Count('pk'), total_bill=Sum('total_bill'),
+                             total_received=Sum('total_amount_received'), balance=Sum('amount_receivable'))
+    columns = {1: 'bill_number', 2: 'client__client_name', 3: 'bill_date',
+               4: 'delivery_date', 5: 'total_bill', 6: 'total_amount_received', 7: 'amount_receivable'}
+    column = columns.get(integer_param('order[0][column]', -1))
+    ordering = ('-' if request.GET.get('order[0][dir]') == 'desc' else '') + column if column else '-pk'
+    bills = bills.order_by(ordering, '-pk').select_related('client')
+    exporting = request.GET.get('export') == '1'
+    if not exporting:
+        start = max(integer_param('start', 0), 0)
+        length = min(max(integer_param('length', 10), 1), 100)
+        bills = bills[start:start + length]
+    bills = bills.only('id', 'client__client_name', 'bill_number', 'bill_date', 'delivery_date',
+                       'total_bill', 'total_amount_received', 'amount_receivable')
+    money = lambda value: format(value or 0, '.2f')
+    rows = [[
+        '' if exporting else render_to_string('partials/bill_actions.html', {'bill': bill}),
+        bill.bill_number, bill.client.client_name,
+        bill.bill_date.strftime('%d-%m-%Y') if bill.bill_date else '',
+        bill.delivery_date.strftime('%d-%m-%Y') if bill.delivery_date else '',
+        money(bill.total_bill), money(bill.total_amount_received), money(bill.amount_receivable),
+    ] for bill in bills.iterator(chunk_size=1000)]
+    return JsonResponse({
+        'draw': max(integer_param('draw', 0), 0), 'recordsTotal': total,
+        'recordsFiltered': totals['records_filtered'], 'data': rows,
+        'totals': {key: money(totals[key]) for key in ('total_bill', 'total_received', 'balance')},
+    })
 
 
 # Advances detail view code
+@login_required
 def get_advances(request, bill_id):
-    advances = advance_list.objects.filter(invoice_id=bill_id).values(
+    advances = advance_list.objects.filter(
+        invoice_id=bill_id, invoice__company_id=request.user.company_id,
+    ).values(
         'receipt_ref_no', 'receipt_type', 'receipt_date', 'amount_received'
     )
     return JsonResponse({'advances': list(advances)})

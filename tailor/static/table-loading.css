@@ -1,0 +1,7 @@
+.data-table-pending {
+    visibility: hidden;
+}
+
+#billTableRegion .dataTables_processing {
+    z-index: 2;
+}

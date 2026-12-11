@@ -1,15 +1,17 @@
 import json
-from decimal import Decimal
+from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.db import connection
-from django.http import Http404
+from django.http import Http404, JsonResponse
+from django.middleware.csrf import CsrfViewMiddleware, get_token
 from django.test import RequestFactory, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from . import views
+from .middleware import RequestTimingMiddleware
 from .models import Company, ClientMaster, UpperMaap, LowerMaap, User, create_bill, advance_list
 
 
@@ -34,12 +36,17 @@ class LoadingPerformanceTests(TestCase):
         LowerMaap.objects.create(client=cls.clients[0], lower_maap='pant', lower_length=40)
         bills = create_bill.objects.bulk_create([
             create_bill(company=cls.company, client=client, bill_number=f'TEST-{i}',
+                        bill_date=date(2026, 1, 1) + timedelta(days=i),
                         total_bill=100, total_amount_received=25, amount_receivable=75)
             for i, client in enumerate(cls.clients[:25])
         ])
         advance_list.objects.bulk_create([
             advance_list(company=cls.company, invoice=bill, amount_received=25) for bill in bills
         ])
+        cls.bills = bills
+        cls.foreign_bill = create_bill.objects.create(
+            company=cls.other_company, client=cls.foreign_client, bill_number='PRIVATE', total_bill=9999)
+        advance_list.objects.create(company=cls.other_company, invoice=cls.foreign_bill, amount_received=9999)
 
     def request(self, params=None, user=None):
         request = RequestFactory().get('/', params or {})
@@ -127,14 +134,115 @@ class LoadingPerformanceTests(TestCase):
 
     def test_bill_queries_do_not_grow_with_number_of_rows_and_totals_are_preserved(self):
         with CaptureQueriesContext(connection) as queries:
-            with patch('api.views.render', wraps=views.render) as render:
-                response = views.bill_list(self.request())
-        context = render.call_args.args[2]
-        self.assertEqual(context['total_bill_sum'], Decimal('2500'))
-        self.assertEqual(context['total_amount_received_sum'], Decimal('625'))
-        self.assertEqual(context['balance_receivable_sum'], Decimal('1875'))
-        self.assertContains(response, 'Customer 024')
-        self.assertLessEqual(len(queries), 2)
+            response = views.bill_table_data(self.request())
+        result = json.loads(response.content)
+        self.assertEqual(result['totals'], {'total_bill': '2500.00', 'total_received': '625.00', 'balance': '1875.00'})
+        self.assertEqual(len(result['data']), 10)
+        self.assertEqual(result['recordsTotal'], 25)
+        self.assertEqual(result['data'][0][2], 'Customer 024')
+        self.assertLessEqual(len(queries), 3)
+
+    def test_bill_page_contains_no_bill_rows_before_datatable_initialization(self):
+        with CaptureQueriesContext(connection) as queries:
+            response = views.bill_list(self.request())
+        self.assertContains(response, '<tbody></tbody>')
+        self.assertContains(response, 'Loading bills...')
+        self.assertContains(response, 'data-table-pending')
+        self.assertNotContains(response, 'Customer 024')
+        self.assertLess(len(response.content), 16000)
+        self.assertFalse(any('api_create_bill' in q['sql'] for q in queries))
+
+    def test_bill_search_dates_status_and_totals_filter_together(self):
+        create_bill.objects.filter(pk=self.bills[10].pk).update(amount_receivable=0)
+        response = views.bill_table_data(self.request({
+            'search[value]': 'Customer', 'status': 'outstanding',
+            'from_date': '10-01-2026', 'to_date': '2026-01-12',
+        }))
+        result = json.loads(response.content)
+        self.assertEqual(result['recordsTotal'], 25)
+        self.assertEqual(result['recordsFiltered'], 2)
+        self.assertEqual(result['totals']['total_bill'], '200.00')
+        self.assertEqual(result['totals']['balance'], '150.00')
+        self.assertEqual([row[3] for row in result['data']], ['12-01-2026', '10-01-2026'])
+
+    def test_bill_paging_sorting_and_displayed_date_search(self):
+        response = views.bill_table_data(self.request({'start': 10, 'length': 5,
+                                                     'order[0][column]': 3, 'order[0][dir]': 'asc'}))
+        self.assertEqual(json.loads(response.content)['data'][0][3], '11-01-2026')
+        response = views.bill_table_data(self.request({'search[value]': '11-01-2026'}))
+        self.assertEqual(json.loads(response.content)['recordsFiltered'], 1)
+
+    def test_bill_amounts_are_sorted_numerically(self):
+        create_bill.objects.filter(pk=self.bills[0].pk).update(total_bill=9)
+        create_bill.objects.filter(pk=self.bills[1].pk).update(total_bill=20)
+        response = views.bill_table_data(self.request({'order[0][column]': 5, 'order[0][dir]': 'asc', 'length': 2}))
+        self.assertEqual([row[5] for row in json.loads(response.content)['data']], ['9.00', '20.00'])
+
+    def test_bill_export_includes_all_filtered_rows_and_no_other_company(self):
+        result = json.loads(views.bill_table_data(self.request({'export': '1', 'start': 10, 'length': 1})).content)
+        self.assertEqual(len(result['data']), 25)
+        self.assertTrue(all(row[0] == '' and row[1] != 'PRIVATE' for row in result['data']))
+
+    def test_empty_bill_results_and_invalid_parameters(self):
+        result = json.loads(views.bill_table_data(self.request({'search[value]': 'nonexistent'})).content)
+        self.assertEqual(result['data'], [])
+        self.assertEqual(result['totals']['total_bill'], '0.00')
+        result = json.loads(views.bill_table_data(self.request({
+            'draw': '<script>', 'start': '-1', 'length': 'invalid', 'order[0][column]': 'unsafe',
+            'from_date': '2026-99-99', 'to_date': 'invalid',
+        })).content)
+        self.assertEqual(result['draw'], 0)
+        self.assertEqual(len(result['data']), 10)
+
+    def test_bill_endpoints_require_login_and_owner_permissions(self):
+        for url in [reverse('bill_list'), reverse('bill_table_data')]:
+            self.assertEqual(self.client.get(url).status_code, 302)
+        self.client.force_login(self.employee)
+        for url in [reverse('bill_list'), reverse('bill_table_data')]:
+            self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_advances_do_not_expose_bills_from_another_company(self):
+        result = json.loads(views.get_advances(self.request(), self.foreign_bill.pk).content)
+        self.assertEqual(result['advances'], [])
+
+    def test_table_pages_load_export_libraries_on_demand(self):
+        response = views.bill_list(self.request())
+        self.assertNotContains(response, '<script src="https://')
+        self.assertNotContains(response, '<link href="https://')
+        self.assertContains(response, 'data-pdf=')
+        self.assertNotContains(response, '<script src="/static/vendor/pdfmake')
+
+    def test_request_timings_include_database_and_authentication_durations(self):
+        request = self.request()
+        request.authentication_ms = 12.5
+        response = RequestTimingMiddleware(views.bill_table_data)(request)
+        self.assertRegex(response['Server-Timing'], r'app;dur=\d+\.\d')
+        self.assertRegex(response['Server-Timing'], r'db;dur=\d+\.\d;desc="3 queries"')
+        self.assertIn('auth;dur=12.5', response['Server-Timing'])
+
+    def test_authenticated_users_do_not_load_the_login_form_again(self):
+        response = views.custom_login_view(self.request())
+        self.assertRedirects(response, reverse('client_creation'), fetch_redirect_response=False)
+
+    def test_login_reports_authentication_timing(self):
+        request = RequestFactory().post('/', {'username': 'owner', 'password': 'test'})
+
+        def login(request, user):
+            request.user = user
+
+        with patch('api.views.authenticate', return_value=self.owner), patch('api.views.login', side_effect=login):
+            response = RequestTimingMiddleware(views.custom_login_view)(request)
+        self.assertEqual(response.status_code, 302)
+        self.assertRegex(response['Server-Timing'], r'auth;dur=\d+\.\d')
+
+    def test_slow_request_log_omits_query_strings_and_credentials(self):
+        request = RequestFactory().get('/bill-master/', {'password': 'private-test-value'})
+        with patch('api.middleware.perf_counter', side_effect=[0, 1.1]):
+            with self.assertLogs('django.request.performance', level='WARNING') as logs:
+                RequestTimingMiddleware(lambda request: JsonResponse({}))(request)
+        self.assertIn('path=/bill-master/', logs.output[0])
+        self.assertIn('app_ms=1100.0', logs.output[0])
+        self.assertNotIn('private-test-value', logs.output[0])
 
     def test_receipt_queries_do_not_grow_with_number_of_rows(self):
         with CaptureQueriesContext(connection) as queries:
@@ -154,3 +262,17 @@ class LoadingPerformanceTests(TestCase):
         with patch('api.views.authenticate', return_value=self.owner), patch('api.views.login', side_effect=login):
             response = self.client.post(reverse('login'), {'username': 'owner', 'password': 'test'})
         self.assertRedirects(response, reverse('client_creation'), fetch_redirect_response=False)
+
+    def test_https_login_origins_are_accepted_behind_the_proxy(self):
+        for hostname in ['tailor.datacubenx.com', 'tailor.zacoinfotech.com']:
+            with self.subTest(hostname=hostname):
+                initial_request = RequestFactory().get('/')
+                token = get_token(initial_request)
+                request = RequestFactory().post(
+                    reverse('login'), {'csrfmiddlewaretoken': token},
+                    HTTP_HOST=hostname, HTTP_ORIGIN=f'https://{hostname}',
+                )
+                request.COOKIES['csrftoken'] = initial_request.META['CSRF_COOKIE']
+                middleware = CsrfViewMiddleware(lambda request: None)
+                middleware.process_request(request)
+                self.assertIsNone(middleware.process_view(request, views.custom_login_view, (), {}))

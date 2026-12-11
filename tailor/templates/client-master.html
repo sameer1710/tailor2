@@ -247,37 +247,10 @@
 
 <script>
 
-    // Export all matching records, including rows outside the visible page.
+    // Fetch every matching row only when the user requests an export.
     function exportClients(format, table, button) {
-        var params = $.extend(true, {}, table.ajax.params());
-        params.export = '1';
-        button.prop('disabled', true);
-        $.getJSON("{% url 'client_table_data' %}", params)
-            .done(function (result) {
-                var container = $('<div hidden>').appendTo(document.body);
-                var element = $('<table>').appendTo(container);
-                var exportTable = element.DataTable({
-                    data: result.data.map(function (row) { return row.slice(1); }),
-                    columns: ['Sr No.', 'Client Name', 'Client Contact No', 'Book No', 'Page No', 'Client Status'].map(function (title) {
-                        return {title: title, render: $.fn.dataTable.render.text()};
-                    }),
-                    deferRender: true,
-                    order: [],
-                    dom: 'B',
-                    buttons: [{extend: format}]
-                });
-                exportTable.on('buttons-processing.dt', function (event, processing) {
-                    if (!processing) {
-                        setTimeout(function () {
-                            exportTable.destroy();
-                            container.remove();
-                        }, 0);
-                    }
-                });
-                exportTable.button(0).trigger();
-            })
-            .fail(function () { window.alert('Unable to export clients. Please try again.'); })
-            .always(function () { button.prop('disabled', false); });
+        window.TailorExports.allRows(format, table, button, "{% url 'client_table_data' %}",
+            ['Sr No.', 'Client Name', 'Client Contact No', 'Book No', 'Page No', 'Client Status']);
     }
 
     // Initialization of Datatable

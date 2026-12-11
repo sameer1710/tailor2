@@ -14,6 +14,7 @@ urlpatterns = [
     path('bill-detail/<int:bill_id>/', views.bill_detail_view, name='bill_detail_view'),
     path('maap-detail/<int:bill_id>/', views.maap_detail_view, name='maap_detail_view'),
     path('bill-master/', views.bill_list, name='bill_list'),
+    path('bill-master/data/', views.bill_table_data, name='bill_table_data'),
     path('employee-master/', views.employee_creation, name='employee_creation'),
     path('employee-report/', views.product_list_view, name='product_list_view'),
     path('advance-report/', views.advance_list_view, name='advance_list_view'),

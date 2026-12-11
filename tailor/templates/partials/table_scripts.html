@@ -1,11 +1,15 @@
-    <script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js"></script>
-    <script src="https://cdn.datatables.net/responsive/2.5.0/js/dataTables.responsive.min.js"></script>
-    <script src="https://cdn.datatables.net/buttons/2.4.1/js/dataTables.buttons.min.js"></script>
-    <script src="https://cdn.datatables.net/buttons/2.4.1/js/buttons.html5.min.js"></script>
-    <script src="https://cdn.datatables.net/buttons/2.4.1/js/buttons.print.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/pdfmake.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
+{% load static %}
+    <script src="{% static 'vendor/datatables/jquery.dataTables-1.13.6.min.js' %}"></script>
+    <script src="{% static 'vendor/datatables/responsive-2.5.0.min.js' %}"></script>
+    <script src="{% static 'vendor/datatables/buttons-2.4.1.min.js' %}"></script>
+    <script src="{% static 'vendor/datatables/buttons.print-2.4.1.min.js' %}"></script>
+    <script src="{% static 'vendor/flatpickr/flatpickr-4.6.13.min.js' %}"></script>
 
+
+<script id="tableExportAssets"
+        data-zip="{% static 'vendor/jszip/jszip-3.10.1.min.js' %}"
+        data-pdf="{% static 'vendor/pdfmake/pdfmake-0.2.7.min.js' %}"
+        data-fonts="{% static 'vendor/pdfmake/vfs_fonts-0.2.7.js' %}"
+        data-html5="{% static 'vendor/datatables/buttons.html5-2.4.1.min.js' %}"
+        src="{% static 'table-exports.js' %}"></script>
 

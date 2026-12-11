@@ -1,0 +1,11 @@
+<a href="#advancesModal" class="view-advances" title="View advances" aria-label="View advances" data-bs-toggle="modal" data-bs-target="#advancesModal" data-bill-id="{{ bill.id }}" data-advances-url="{% url 'get_advances' bill.id %}" data-bill-number="{{ bill.bill_number }}" data-bill-totalbill="{{ bill.total_bill }}" data-bill-balance="{{ bill.amount_receivable }}">
+    <i class="fa-solid fa-eye button1 cooltool" style="color: #133E87;"
+    data-tooltip-dir="right"
+    data-content-before="View Advances"
+    data-content-after="View Advances"
+    data-tooltip-border="true">
+    </i>
+</a>
+<a href="{% url 'bill_detail_view' bill_id=bill.id %}" title="View bill" aria-label="View bill"><i class="fas fa-receipt button1 cooltool" data-tooltip-dir="right" data-content-before="View Bill" data-content-after="View Bill" data-tooltip-border="true" style="color: #133E87;"></i></a>
+<a href="{% url 'edit_advance_form' bill_id=bill.id %}" title="Add advance" aria-label="Add advance" {% if bill.amount_receivable == 0 %} class="disabled" style="pointer-events: none; color: grey;" {% endif %}><i class="fa-solid fa-pen-to-square button1 cooltool" style="color: #133E87;" data-tooltip-dir="right" data-content-before="Add Advance" data-content-after="Add Advance" data-tooltip-border="true"></i></a>
+<a href="{% url 'maap_detail_view' bill_id=bill.id %}" title="Print measurement details" aria-label="Print measurement details"><i class="fas fa-print button1 cooltool" style="color: #133E87;" data-tooltip-dir="right" data-content-before="Print Maap Details" data-content-after="Print Maap Details" data-tooltip-border="true"></i></a>
