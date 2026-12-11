@@ -22,15 +22,17 @@ the new bill data route, templates, and scripts. In the active server environmen
 python manage.py check
 python manage.py test api importer
 python manage.py collectstatic --noinput
-sudo systemctl restart tailor.service
+sudo systemctl restart tailor_api.service
 ```
 
-No database migration is required for these changes. Use the actual application service name
-if this deployment has a different one. Check the exact public hostname being used: separate
+No database migration is required for these changes. The production datacubenx deployment
+uses `tailor_api.service` and project folder `/var/www/taxporium/tailor/tailor2/tailor`.
+The separate, older zacoinfotech deployment uses `tailor.service`; use the service belonging
+to the hostname being deployed. Check the exact public hostname being used: separate
 hostnames may route to separate deployments.
 
 For production, set `DJANGO_DEBUG=false` in the application service environment. For systemd,
-run `sudo systemctl edit tailor.service` and add:
+run `sudo systemctl edit tailor_api.service` and add:
 
 ```ini
 [Service]
@@ -60,7 +62,7 @@ Requests taking at least one second emit a `Slow request ...` warning with those
 They omit credentials, SQL text, request bodies, and query strings. Read them with:
 
 ```bash
-sudo journalctl -u tailor.service --since '10 minutes ago' --no-pager
+sudo journalctl -u tailor_api.service --since '10 minutes ago' --no-pager
 ```
 
 Password verification retains Django's configured password hashing. Use the measurements to
